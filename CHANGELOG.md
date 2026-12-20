@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A shared IP address alone could cancel a paid order.** The linked-fraud rule took the first fraud order that matched and cancelled on an IP match inside one hour. On a successful order an IP match is now only flagged for review, in both modes, with the status left unchanged. A match by email or ship-to address still cancels, and it now wins over an IP match on a newer fraud order. Failed orders are handled as before.
+- **Orders marked only because of a link could link further orders.** Such an order is now recorded with the fraud source `link` (or `stripe-link`) and is never used as the known-fraud side of a later match. Orders marked before this release keep their old source and can still link until they age out of the lookback period.
+- **Stripe fraud verdicts ignored Monitor mode.** In Monitor mode a Radar block or issuer fraud decline now records the decline note and panel, flags the order for review once, and leaves the status alone.
+- **A late Stripe failure event could cancel a paid order.** When an older failed-payment event arrived after the customer had retried successfully, the order went to Cancelled by Stripe with its paid date intact. The verdict is now applied only to an order that is still unpaid and pending or failed, judged from its stored state. A paid, on-hold, refunded or merchant-released order keeps its status; the decline detail is still recorded, with a note saying the signal was not acted on.
+- **The repeated-failure limit could ban an address that was not over the limit.** A session over the limit is still refused, but the IP is banned only when the IP's own count is over the limit.
+- **Carrier-grade NAT addresses could be banned or reported.** Temporary bans, AbuseIPDB reports and the "Block this customer" action now share one public-address rule that excludes `100.64.0.0/10`.
+
+### Changed
+- **`wcaf_suspicious_order_detected`: the third argument now means "flagged for review, status unchanged".** It is `true` for every Monitor-mode detection, as before, and now also in Block mode for a paid order whose only indicator is a shared IP address. `false` still means the order was moved to a fraud status.
+- The Activity Log label "Flagged (monitor)" is now "Flagged for review".
+
+Tests in `wcaf-test-audit.php` (45 checks) and `wcaf-test-monitor.php` (13), on the posts store and under HPOS.
+
 ## [1.13.1] - 2026-11-20
 
 ### Fixed

@@ -447,7 +447,23 @@ class WCAF_Stripe_Decline {
 			return;
 		}
 
+		// Judge the order as it is stored now, not the object the gateway handed
+		// over: the event can be an old one, delivered after the customer retried.
+		$current = wc_get_order( $order->get_id() );
+		if ( ! $current ) {
+			return;
+		}
+		$order = $current;
+
 		if ( in_array( $order->get_status(), WCAF_Order_Status::fraud_statuses(), true ) ) {
+			return;
+		}
+
+		// A late failure event must not undo what happened since: a successful
+		// retry, a release by the merchant, a refund. The decline detail and its
+		// note are already on the order; only the verdict is withheld.
+		if ( ! self::is_open_failed_payment( $order ) ) {
+			$order->add_order_note( __( 'WC Antifraud: this Stripe fraud signal belongs to an earlier payment attempt. The order has moved on since (paid, released or refunded), so it was left unchanged.', 'wc-antifraud' ) );
 			return;
 		}
 
@@ -486,6 +502,24 @@ class WCAF_Stripe_Decline {
 		}
 		WCAF_Email_Alerts::send_alert( $order, [ $reason ], $opts, $monitor );
 		do_action( 'wcaf_suspicious_order_detected', $order, [ $reason ], $monitor );
+	}
+
+	/**
+	 * Whether the order is still an unpaid, failed payment that a Stripe fraud
+	 * verdict may act on: awaiting payment or failed, never paid, and not
+	 * released from a fraud status by the merchant.
+	 *
+	 * @param WC_Order $order Order object, freshly read.
+	 * @return bool
+	 */
+	private static function is_open_failed_payment( $order ) {
+		if ( ! in_array( $order->get_status(), [ 'pending', 'failed' ], true ) ) {
+			return false;
+		}
+		if ( $order->get_date_paid() ) {
+			return false;
+		}
+		return ! WCAF_Order_Status::is_released( $order );
 	}
 
 	/**
