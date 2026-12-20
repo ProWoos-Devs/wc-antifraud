@@ -246,13 +246,26 @@ class WCAF_Decline_Clusters {
 		if ( 0 === $threshold ) {
 			return false;
 		}
-		$ip_key = WCAF_Client_IP::ip_rules_suspended() ? '' : self::ip_key( $ip );
-		foreach ( [ self::current_visitor_key(), $ip_key ] as $key ) {
-			if ( self::failures_for( $key ) >= $threshold ) {
-				return true;
-			}
+		if ( self::failures_for( self::current_visitor_key() ) >= $threshold ) {
+			return true;
 		}
-		return false;
+		return self::is_ip_over_block_threshold( $ip );
+	}
+
+	/**
+	 * Whether the IP on its own, whatever the session, has failed payment
+	 * enough times for the merchant's limit. This, not the session count, is
+	 * what may ban the address.
+	 *
+	 * @param string $ip Client IP of the current request.
+	 * @return bool
+	 */
+	public static function is_ip_over_block_threshold( $ip ) {
+		$threshold = self::block_threshold();
+		if ( 0 === $threshold || WCAF_Client_IP::ip_rules_suspended() ) {
+			return false;
+		}
+		return self::failures_for( self::ip_key( $ip ) ) >= $threshold;
 	}
 
 	/**

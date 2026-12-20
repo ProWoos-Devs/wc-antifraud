@@ -91,6 +91,17 @@ class WCAF_Order_Status {
 	const FRAUD_SOURCE_META = '_wcaf_fraud_source';
 
 	/**
+	 * Values of FRAUD_SOURCE_META. The two link values mark an order that was
+	 * marked ONLY because it shares something with an earlier fraud order
+	 * (plugin status, or the Stripe status when that earlier order was a Stripe
+	 * verdict). Such an order is never an anchor for the linked-fraud rule.
+	 */
+	const SOURCE_PLUGIN      = 'plugin';
+	const SOURCE_STRIPE      = 'stripe';
+	const SOURCE_LINK        = 'link';
+	const SOURCE_STRIPE_LINK = 'stripe-link';
+
+	/**
 	 * Key of the "Block this customer" entry in the order-screen Actions dropdown.
 	 */
 	const BLOCK_ACTION = 'wcaf_block_customer';
@@ -178,13 +189,16 @@ class WCAF_Order_Status {
 	}
 
 	/**
-	 * Flag an order for review without changing its status (monitor mode).
+	 * Flag an order for review without changing its status: every detection in
+	 * monitor mode, and in block mode the ones too weak to cancel an order (a
+	 * successful order linked to fraud by a shared IP alone).
 	 *
 	 * @param WC_Order $order
 	 * @param array    $reasons
+	 * @param bool     $weak_evidence True when block mode is on and the evidence is what kept the status.
 	 * @return bool
 	 */
-	public static function flag_for_review( $order, $reasons ) {
+	public static function flag_for_review( $order, $reasons, $weak_evidence = false ) {
 		if ( ! $order ) {
 			return false;
 		}
@@ -192,8 +206,11 @@ class WCAF_Order_Status {
 		$order->save();
 		$order->add_order_note(
 			sprintf(
-				/* translators: %s: comma-separated reasons */
-				__( 'Flagged for review by WC Antifraud (monitor mode, status unchanged). Reasons: %s', 'wc-antifraud' ),
+				$weak_evidence
+					/* translators: %s: comma-separated reasons */
+					? __( 'Flagged for review by WC Antifraud (not enough to cancel the order, status unchanged). Reasons: %s', 'wc-antifraud' )
+					/* translators: %s: comma-separated reasons */
+					: __( 'Flagged for review by WC Antifraud (monitor mode, status unchanged). Reasons: %s', 'wc-antifraud' ),
 				implode( ', ', $reasons )
 			)
 		);
@@ -201,7 +218,7 @@ class WCAF_Order_Status {
 	}
 
 	/**
-	 * Whether an order was flagged in monitor mode.
+	 * Whether an order was flagged for review (see flag_for_review()).
 	 *
 	 * @param WC_Order $order
 	 * @return bool
@@ -248,7 +265,7 @@ class WCAF_Order_Status {
 		// order placed before 1.13.0 may use WooCommerce's stored IP.
 		$ip = (string) WCAF_Fraud_Checks::order_ip_or_legacy( $order );
 		if ( $ip
-			&& false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE )
+			&& WCAF_Helpers::is_public_ip( $ip )
 			&& ! WCAF_Helpers::is_ip_blocked( $ip, $opts )
 			&& ! WCAF_Helpers::is_ip_allowed( $ip, $opts ) ) {
 			$opts['blocked_ips'] = trim( (string) $opts['blocked_ips'] . "\n" . $ip );
@@ -946,7 +963,7 @@ class WCAF_Order_Status {
 	 *                            gateway verdicts are distinguishable.
 	 * @return bool
 	 */
-	public static function mark_as_fraud( $order, $reasons, $report_ip = true, $status = self::STATUS_SLUG ) {
+	public static function mark_as_fraud( $order, $reasons, $report_ip = true, $status = self::STATUS_SLUG, $link_only = false ) {
 		if ( ! $order ) {
 			return false;
 		}
@@ -960,7 +977,12 @@ class WCAF_Order_Status {
 		// relabel the order as Refunded and hide the fraud designation.
 		// update_status() calls save(), which persists this pending meta.
 		$order->update_meta_data( self::FRAUD_FLAG_META, 'yes' );
-		$order->update_meta_data( self::FRAUD_SOURCE_META, self::STRIPE_STATUS_SLUG === $status ? 'stripe' : 'plugin' );
+		if ( self::STRIPE_STATUS_SLUG === $status ) {
+			$source = $link_only ? self::SOURCE_STRIPE_LINK : self::SOURCE_STRIPE;
+		} else {
+			$source = $link_only ? self::SOURCE_LINK : self::SOURCE_PLUGIN;
+		}
+		$order->update_meta_data( self::FRAUD_SOURCE_META, $source );
 		$order->update_status( $status, $note );
 		WCAF_Stats::bump( 'marked:' . $status );
 
@@ -1125,7 +1147,7 @@ class WCAF_Order_Status {
 			if ( self::is_monitor_flagged( $order ) ) {
 				printf(
 					'<mark class="order-status" style="background:#646970;color:#fff;" title="%s"><span>%s</span></mark>',
-					esc_attr__( 'Matched a fraud rule in monitor mode. Status unchanged.', 'wc-antifraud' ),
+					esc_attr__( 'Matched a fraud rule and was flagged for review. Status unchanged.', 'wc-antifraud' ),
 					esc_html__( 'Flagged', 'wc-antifraud' )
 				);
 			}

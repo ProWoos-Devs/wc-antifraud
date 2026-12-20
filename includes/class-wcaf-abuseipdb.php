@@ -161,17 +161,12 @@ class WCAF_AbuseIPDB {
 	}
 
 	/**
-	 * Whether an IP is valid and public (private/reserved ranges are never reported).
+	 * Whether an IP is valid and public (private, reserved and carrier-grade NAT ranges are never reported).
 	 *
 	 * @param string $ip IP address
 	 * @return bool
 	 */
 	private static function is_reportable_ip( $ip ) {
-		return ! empty( $ip )
-			&& false !== filter_var(
-				$ip,
-				FILTER_VALIDATE_IP,
-				FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
-			);
+		return WCAF_Helpers::is_public_ip( $ip );
 	}
 }

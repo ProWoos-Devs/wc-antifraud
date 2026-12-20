@@ -17,8 +17,9 @@ class WCAF_Email_Alerts {
 	 * @param WC_Order $order
 	 * @param array    $reasons
 	 * @param array    $opts
-	 * @param bool     $monitor True when the order was only flagged (monitor mode),
-	 *                          false when it was cancelled as fraud.
+	 * @param bool     $monitor True when the order was only flagged (monitor mode, or
+	 *                          evidence too weak to cancel it in block mode), false
+	 *                          when it was cancelled as fraud.
 	 * @return bool
 	 */
 	public static function send_alert( $order, $reasons, $opts, $monitor = false ) {
@@ -29,14 +30,24 @@ class WCAF_Email_Alerts {
 
 		$site     = get_bloginfo( 'name' );
 		$edit_url = $order->get_edit_order_url();
-		$subject = $monitor
-			? sprintf( '[%s — Antifraud] Suspicious order #%d flagged for review (monitor mode)', $site, $order->get_id() )
-			: sprintf( '[%s — Antifraud] Suspicious order #%d', $site, $order->get_id() );
+		// Flagged while block mode is on: the evidence was too weak to cancel.
+		$weak = $monitor && ! WCAF_Helpers::is_monitor_mode( $opts );
+		if ( $weak ) {
+			$subject = sprintf( '[%s — Antifraud] Order #%d flagged for review', $site, $order->get_id() );
+		} elseif ( $monitor ) {
+			$subject = sprintf( '[%s — Antifraud] Suspicious order #%d flagged for review (monitor mode)', $site, $order->get_id() );
+		} else {
+			$subject = sprintf( '[%s — Antifraud] Suspicious order #%d', $site, $order->get_id() );
+		}
 
-		$body   = [];
-		$body[] = $monitor
-			? __( 'A suspicious order has been detected. Monitor mode is on, so the order was flagged for review and its status was NOT changed.', 'wc-antifraud' )
-			: __( 'A suspicious order has been detected and automatically flagged.', 'wc-antifraud' );
+		$body = [];
+		if ( $weak ) {
+			$body[] = __( 'An order matched a fraud rule, but the evidence is not enough to cancel it, so it was flagged for review and its status was NOT changed.', 'wc-antifraud' );
+		} elseif ( $monitor ) {
+			$body[] = __( 'A suspicious order has been detected. Monitor mode is on, so the order was flagged for review and its status was NOT changed.', 'wc-antifraud' );
+		} else {
+			$body[] = __( 'A suspicious order has been detected and automatically flagged.', 'wc-antifraud' );
+		}
 		$body[] = '';
 		$body[] = __( 'ORDER DETAILS:', 'wc-antifraud' );
 		$body[] = sprintf( 'Order #: %d — %s', $order->get_id(), $edit_url );
@@ -67,7 +78,9 @@ class WCAF_Email_Alerts {
 		$body[] = '';
 		$body[] = __( 'ACTIONS:', 'wc-antifraud' );
 		$body[] = sprintf( 'View in admin: %s', $edit_url );
-		if ( $monitor ) {
+		if ( $weak ) {
+			$body[] = __( 'To cancel it as fraud, use "Change status to Fraud" on the Orders list.', 'wc-antifraud' );
+		} elseif ( $monitor ) {
 			$body[] = __( 'To cancel it as fraud, use "Change status to Fraud" on the Orders list, or switch Detection mode back to Block.', 'wc-antifraud' );
 		}
 		$body[] = '';

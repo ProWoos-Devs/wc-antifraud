@@ -136,16 +136,15 @@ class WCAF_IP_Bans {
 	}
 
 	/**
-	 * Public, valid, and not allowlisted.
+	 * Public (not private, reserved or carrier-grade NAT), valid, and not allowlisted.
 	 *
 	 * @param string $ip
 	 * @return bool
 	 */
 	private static function is_bannable( $ip ) {
-		if ( empty( $ip ) ) {
-			return false;
-		}
-		if ( false === filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+		// One rule for every decision about an address: carrier-grade NAT
+		// (100.64.0.0/10) is shared by many customers and is not public.
+		if ( ! WCAF_Helpers::is_public_ip( $ip ) ) {
 			return false;
 		}
 		return ! WCAF_Helpers::is_ip_allowed( $ip, WCAF_Helpers::get_options() );

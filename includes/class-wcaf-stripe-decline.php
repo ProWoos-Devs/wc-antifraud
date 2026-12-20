@@ -425,7 +425,9 @@ class WCAF_Stripe_Decline {
 	}
 
 	/**
-	 * Mark the order as fraud when the decline is an explicit fraud signal.
+	 * Mark the order as fraud when the decline is an explicit fraud signal
+	 * (block mode), or flag it for review with its status unchanged (monitor
+	 * mode).
 	 *
 	 * AbuseIPDB reporting is skipped (third mark_as_fraud argument): unlike the
 	 * plugin's own attribution-based detections, a Stripe fraud signal can
@@ -464,14 +466,26 @@ class WCAF_Stripe_Decline {
 			);
 		}
 
-		WCAF_Order_Status::mark_as_fraud(
-			$order,
-			[ $reason ],
-			false,
-			WCAF_Order_Status::STRIPE_STATUS_SLUG
-		);
-		WCAF_Email_Alerts::send_alert( $order, [ $reason ], $opts );
-		do_action( 'wcaf_suspicious_order_detected', $order, [ $reason ], false );
+		// Monitor mode leaves every order status alone, a Stripe verdict
+		// included: the decline note and panel are already on the order, and the
+		// order is flagged for review like any other detection.
+		$monitor = WCAF_Helpers::is_monitor_mode( $opts );
+		if ( $monitor ) {
+			if ( WCAF_Order_Status::is_monitor_flagged( $order ) ) {
+				return; // Already flagged (a second failed attempt on the same order).
+			}
+			WCAF_Order_Status::flag_for_review( $order, [ $reason ] );
+			WCAF_Stats::bump( 'monitor_flagged' );
+		} else {
+			WCAF_Order_Status::mark_as_fraud(
+				$order,
+				[ $reason ],
+				false,
+				WCAF_Order_Status::STRIPE_STATUS_SLUG
+			);
+		}
+		WCAF_Email_Alerts::send_alert( $order, [ $reason ], $opts, $monitor );
+		do_action( 'wcaf_suspicious_order_detected', $order, [ $reason ], $monitor );
 	}
 
 	/**

@@ -56,6 +56,13 @@ class WCAF_Fraud_Checks {
 	/** Most recent fraud orders considered as anchors. */
 	const LINKED_ANCHOR_LIMIT = 500;
 
+	/**
+	 * Reason slug for a successful (paid or on-hold) order whose only link to
+	 * known fraud is a shared IP address. Review only: it never changes the
+	 * order's status on its own.
+	 */
+	const LINKED_IP_REVIEW_SLUG = 'linked_fraud_ip';
+
 	private $options;
 
 	public function __construct() {
@@ -316,7 +323,10 @@ class WCAF_Fraud_Checks {
 			return 'blocked_phone';
 		}
 		if ( WCAF_Decline_Clusters::is_over_block_threshold( $ip ) ) {
-			if ( $ip && WCAF_IP_Bans::maybe_auto_ban( $ip, $opts, __( 'Repeated payment failures', 'wc-antifraud' ) ) ) {
+			// The checkout is refused either way. The address is banned only
+			// when the address itself is over the limit: a session that failed
+			// many times says nothing about the others behind the same IP.
+			if ( $ip && WCAF_Decline_Clusters::is_ip_over_block_threshold( $ip ) && WCAF_IP_Bans::maybe_auto_ban( $ip, $opts, __( 'Repeated payment failures', 'wc-antifraud' ) ) ) {
 				do_action( 'wcaf_ip_auto_banned', $ip, 'decline_limit' );
 			}
 			return 'decline_limit';
@@ -572,8 +582,16 @@ class WCAF_Fraud_Checks {
 	 * ("Cancelled by Stripe"), so the caller can keep the gateway origin on the
 	 * new order instead of turning it into a plugin detection.
 	 *
+	 * Every anchor is compared, and an email or ship-to match on any of them
+	 * comes before an IP match. On a successful order an IP match returns the
+	 * slug LINKED_IP_REVIEW_SLUG, which handle_suspicious_order() only flags
+	 * for review. Orders that were marked because of a link and nothing else
+	 * are never anchors.
+	 *
 	 * @param WC_Order $order                  Order under analysis.
-	 * @param bool     $include_stripe_anchors Whether "Cancelled by Stripe" orders may anchor the match.
+	 * @param bool     $include_stripe_anchors True on the failed-order paths: "Cancelled by Stripe" orders may
+	 *                                         anchor the match and an IP match marks the order. False on the
+	 *                                         successful-order path.
 	 * @return array
 	 */
 	private function linked_fraud_reason( $order, $include_stripe_anchors ) {
@@ -617,16 +635,25 @@ class WCAF_Fraud_Checks {
 		$use_ip  = $ip && WCAF_Helpers::is_public_ip( $ip ) && ! WCAF_Client_IP::ip_rules_suspended();
 
 		$stripe_status = [ WCAF_Order_Status::STRIPE_STATUS_SLUG, 'wc-' . WCAF_Order_Status::STRIPE_STATUS_SLUG ];
+		$ip_match      = [];
 
 		foreach ( $anchors as $row ) {
+			$source = (string) ( $row['source'] ?? '' );
+			// An order that was itself marked ONLY because of a link is not
+			// evidence of its own. As an anchor it would pass the suspicion on
+			// to the next buyer who shares something with it, and so on.
+			if ( in_array( $source, [ WCAF_Order_Status::SOURCE_LINK, WCAF_Order_Status::SOURCE_STRIPE_LINK ], true ) ) {
+				continue;
+			}
 			// A Stripe verdict by its status, or by the recorded source once a
 			// refund has replaced the status.
-			$is_stripe = in_array( $row['status'], $stripe_status, true ) || 'stripe' === ( $row['source'] ?? '' );
+			$is_stripe = in_array( $row['status'], $stripe_status, true ) || WCAF_Order_Status::SOURCE_STRIPE === $source;
 			if ( ! $include_stripe_anchors && $is_stripe ) {
 				continue;
 			}
 			$anchor_id = (int) $row['id'];
 			$match     = '';
+			$by_ip     = false;
 
 			if ( '' !== $email && $email === self::normalize_email( $row['email'] ) ) {
 				$match = __( 'same email address', 'wc-antifraud' );
@@ -639,23 +666,38 @@ class WCAF_Fraud_Checks {
 				$anchor_ts = strtotime( (string) $row['created_gmt'] . ' UTC' );
 				if ( $anchor_ts && abs( $now_ts - $anchor_ts ) <= self::LINKED_IP_WINDOW ) {
 					$match = __( 'same IP address minutes apart', 'wc-antifraud' );
+					$by_ip = true;
 				}
 			}
 
-			if ( '' !== $match ) {
-				$slug = $is_stripe ? 'linked_gateway_fraud' : 'linked_fraud';
-				return [
-					$slug => sprintf(
-						/* translators: 1: order number of the earlier fraud order, 2: what the two orders share */
-						__( 'Linked to known fraud order #%1$d (%2$s)', 'wc-antifraud' ),
-						$anchor_id,
-						$match
-					),
-				];
+			if ( '' === $match ) {
+				continue;
+			}
+			$label = sprintf(
+				/* translators: 1: order number of the earlier fraud order, 2: what the two orders share */
+				__( 'Linked to known fraud order #%1$d (%2$s)', 'wc-antifraud' ),
+				$anchor_id,
+				$match
+			);
+			if ( ! $by_ip ) {
+				return [ ( $is_stripe ? 'linked_gateway_fraud' : 'linked_fraud' ) => $label ];
+			}
+			// An address is the weakest link (an office, a campus, a mobile
+			// carrier). Keep the first one and go on looking, so an email or
+			// ship-to match on an older anchor still wins.
+			if ( empty( $ip_match ) ) {
+				// On a successful order the shared address alone never cancels
+				// the sale: its own slug sends the order to review instead.
+				if ( ! $include_stripe_anchors ) {
+					$slug = self::LINKED_IP_REVIEW_SLUG;
+				} else {
+					$slug = $is_stripe ? 'linked_gateway_fraud' : 'linked_fraud';
+				}
+				$ip_match = [ $slug => $label ];
 			}
 		}
 
-		return [];
+		return $ip_match;
 	}
 
 	/**
@@ -781,6 +823,8 @@ class WCAF_Fraud_Checks {
 	 * AbuseIPDB report), alert, fire the extension hook.
 	 * Monitor mode: flag the order and note the reasons WITHOUT changing its
 	 * status or reporting the IP, alert, fire the extension hook.
+	 * A successful order linked to fraud by a shared IP alone is handled the
+	 * Monitor way in both modes.
 	 *
 	 * @param WC_Order $order
 	 * @param array    $reasons slug => label
@@ -792,8 +836,13 @@ class WCAF_Fraud_Checks {
 		// address, a shared mobile-carrier IP). Like gateway verdicts it never
 		// reports the IP to AbuseIPDB on its own; the anchor already did if it
 		// deserved it, and public reports cannot be taken back.
-		$link_slugs = [ 'linked_fraud' => true, 'linked_gateway_fraud' => true ];
-		$report_ip  = ! empty( array_diff_key( $reasons, $link_slugs ) );
+		$link_slugs = [ 'linked_fraud' => true, 'linked_gateway_fraud' => true, self::LINKED_IP_REVIEW_SLUG => true ];
+		$link_only  = empty( array_diff_key( $reasons, $link_slugs ) );
+		$report_ip  = ! $link_only;
+		// A successful order whose only indicator is an IP shared with a fraud
+		// order keeps its status in every mode: flagged for the merchant to
+		// look at, never cancelled.
+		$review_only = [ self::LINKED_IP_REVIEW_SLUG ] === array_keys( $reasons );
 		// An order whose ONLY reason is a link to a Stripe verdict inherits the
 		// Stripe status ("Cancelled by Stripe"), not "Auto Cancelled". The
 		// verdict is still Stripe's, and the paid path skips Stripe anchors; as
@@ -803,16 +852,17 @@ class WCAF_Fraud_Checks {
 		$status = [ 'linked_gateway_fraud' ] === array_keys( $reasons )
 			? WCAF_Order_Status::STRIPE_STATUS_SLUG
 			: WCAF_Order_Status::STATUS_SLUG;
-		if ( $monitor ) {
-			WCAF_Order_Status::flag_for_review( $order, $labels );
+		if ( $monitor || $review_only ) {
+			WCAF_Order_Status::flag_for_review( $order, $labels, ! $monitor );
 			WCAF_Stats::bump( 'monitor_flagged' );
 		} else {
-			WCAF_Order_Status::mark_as_fraud( $order, $labels, $report_ip, $status );
+			// $link_only: recorded on the order so it cannot anchor another one.
+			WCAF_Order_Status::mark_as_fraud( $order, $labels, $report_ip, $status, $link_only );
 		}
 		foreach ( array_keys( $reasons ) as $slug ) {
 			WCAF_Stats::bump( 'reason:' . $slug );
 		}
-		WCAF_Email_Alerts::send_alert( $order, $labels, $this->options, $monitor );
-		do_action( 'wcaf_suspicious_order_detected', $order, $labels, $monitor );
+		WCAF_Email_Alerts::send_alert( $order, $labels, $this->options, $monitor || $review_only );
+		do_action( 'wcaf_suspicious_order_detected', $order, $labels, $monitor || $review_only );
 	}
 }

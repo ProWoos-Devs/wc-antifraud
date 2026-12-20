@@ -615,7 +615,7 @@ class WCAF_Settings {
 							<td><?php echo esc_html( $order->get_billing_email() ); ?></td>
 							<td><?php echo wp_kses_post( $order->get_formatted_order_total() ); ?></td>
 							<td><?php echo esc_html( WCAF_Fraud_Checks::order_ip_or_legacy( $order ) ?: '—' ); ?></td>
-							<td><?php echo $is_fraud ? esc_html__( 'Cancelled', 'wc-antifraud' ) : '<span class="wcaf-monitor">' . esc_html__( 'Flagged (monitor)', 'wc-antifraud' ) . '</span>'; ?></td>
+							<td><?php echo $is_fraud ? esc_html__( 'Cancelled', 'wc-antifraud' ) : '<span class="wcaf-monitor">' . esc_html__( 'Flagged for review', 'wc-antifraud' ) . '</span>'; ?></td>
 							<td><span class="wcaf-fraud"><?php echo esc_html( $reason ?: '—' ); ?></span></td>
 						</tr>
 					<?php endforeach; ?>
@@ -755,7 +755,7 @@ class WCAF_Settings {
 			esc_html__( 'Block: cancel suspicious orders (Auto Cancelled status), email an alert, report the IP to AbuseIPDB if enabled', 'wc-antifraud' ),
 			checked( 'monitor', $mode, false ),
 			esc_html__( 'Monitor: flag suspicious orders and email an alert, but leave the order status alone and never report the IP', 'wc-antifraud' ),
-			esc_html__( 'Use Monitor when installing on a new store or after changing rules: it shows what would be cancelled without touching a single order. Flagged orders get a gray "Flagged" badge on the Orders list and appear in the Activity Log. Pre-payment checks (blacklists, bans, repeated-failure limit, REST hardening) are not affected by this setting.', 'wc-antifraud' )
+			esc_html__( 'Use Monitor when installing on a new store or after changing rules: it shows what would be cancelled without touching a single order. Flagged orders get a gray "Flagged" badge on the Orders list and appear in the Activity Log. A Stripe fraud verdict is flagged the same way, without the "Cancelled by Stripe" status. Pre-payment checks (blacklists, bans, repeated-failure limit, REST hardening) are not affected by this setting.', 'wc-antifraud' )
 		);
 	}
 
@@ -788,7 +788,7 @@ class WCAF_Settings {
 		printf( '<label><input name="%s[enable_linked_fraud]" type="checkbox" value="1" %s /> %s</label><p class="description">%s</p>',
 			esc_attr( self::key() ), checked( 1, $o['enable_linked_fraud'], false ),
 			esc_html__( 'Mark orders that share an email, ship-to address, or IP with a recent fraud order', 'wc-antifraud' ),
-			esc_html__( 'Applies to failed orders on every checkout path, where any fraud order can be the link, including a Stripe verdict; nothing was charged, so a wrong link costs nobody a sale. On a paid order only the plugin\'s own detections and manual marks count as links, never a Stripe verdict, because Radar occasionally blocks a real customer and that customer paying another way must keep the sale. An IP match alone only counts within an hour of the earlier order (mobile carriers put thousands of customers behind one address). Orders marked by this rule are NOT reported to AbuseIPDB.', 'wc-antifraud' )
+			esc_html__( 'Applies to failed orders on every checkout path, where any fraud order can be the link, including a Stripe verdict; nothing was charged, so a wrong link costs nobody a sale. On a paid order only the plugin\'s own detections and manual marks count as links, never a Stripe verdict, because Radar occasionally blocks a real customer and that customer paying another way must keep the sale. An IP match alone only counts within an hour of the earlier order (mobile carriers put thousands of customers behind one address), and on a paid order it never cancels the sale: the order is flagged for review and keeps its status. An order marked only because of a link is not a link for later orders. Orders marked by this rule are NOT reported to AbuseIPDB.', 'wc-antifraud' )
 		);
 	}
 
