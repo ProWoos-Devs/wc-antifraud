@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-20
+
 ### Fixed
 - **A shared IP address alone could cancel a paid order.** The linked-fraud rule took the first fraud order that matched and cancelled on an IP match inside one hour. On a successful order an IP match is now only flagged for review, in both modes, with the status left unchanged. A match by email or ship-to address still cancels, and it now wins over an IP match on a newer fraud order. Failed orders are handled as before.
 - **Orders marked only because of a link could link further orders.** Such an order is now recorded with the fraud source `link` (or `stripe-link`) and is never used as the known-fraud side of a later match. Orders marked before this release keep their old source and can still link until they age out of the lookback period.
