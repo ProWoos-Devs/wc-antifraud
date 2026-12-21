@@ -180,7 +180,7 @@ class WC_Antifraud {
 	/**
 	 * Bump when a default changes in a way that must not reach existing stores.
 	 */
-	const OPTIONS_SCHEMA_VERSION = 2;
+	const OPTIONS_SCHEMA_VERSION = 3;
 
 	/**
 	 * One-time option upgrades.
@@ -196,6 +196,10 @@ class WC_Antifraud {
 	 * Version 2: enable_classic_checkout_lock is new in 1.12.0 and defaults to on
 	 * for new installs; stores that predate it keep the classic endpoints open
 	 * until the merchant turns the lock on.
+	 *
+	 * Version 3: the proxy check counts only store managers' admin visits from
+	 * 1.13.3; a suspected-proxy record kept from before is dropped and counted
+	 * afresh.
 	 */
 	public static function upgrade_options() {
 		if ( (int) get_option( self::OPTIONS_SCHEMA_OPTION, 0 ) >= self::OPTIONS_SCHEMA_VERSION ) {
@@ -216,6 +220,9 @@ class WC_Antifraud {
 			if ( $changed ) {
 				update_option( self::OPTION_KEY, $stored );
 			}
+		}
+		if ( $from < 3 ) {
+			delete_option( WCAF_Client_IP::SUSPECT_OPTION );
 		}
 		update_option( self::OPTIONS_SCHEMA_OPTION, self::OPTIONS_SCHEMA_VERSION, false );
 	}
