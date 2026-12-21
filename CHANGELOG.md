@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-21
+
+### Fixed
+- Stronger safeguards for the automatic IP rules, especially behind shared networks and proxies.
+
 ## [1.13.2] - 2026-12-20
 
 ### Fixed
